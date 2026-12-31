@@ -1,0 +1,120 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function me() { return request.auth.uid; }
+    function devicePath(id) { return /databases/$(database)/documents/devices/$(id); }
+    function isOwner(id) { return signedIn() && get(devicePath(id)).data.ownerUid == me(); }
+    function viewerPath(id) { return /databases/$(database)/documents/devices/$(id)/viewers/$(me()); }
+    function isApproved(id) {
+      return signedIn() && exists(viewerPath(id)) && get(viewerPath(id)).data.status == 'approved';
+    }
+    function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
+
+    // A viewer's own list of paired cameras. Grants no access by itself.
+    match /users/{uid}/devices/{deviceId} {
+      allow read, write: if signedIn() && me() == uid;
+    }
+
+    match /devices/{deviceId} {
+      allow get: if signedIn() && (resource.data.ownerUid == me() || isApproved(deviceId));
+      allow list: if signedIn() && resource.data.ownerUid == me();
+      allow create: if signedIn()
+        && request.resource.data.ownerUid == me()
+        && request.resource.data.keys().hasOnly(
+             ['ownerUid', 'name', 'streaming', 'facing', 'createdAt', 'lastSeen'])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() <= 40;
+      allow update: if signedIn() && resource.data.ownerUid == me()
+        && changed().hasOnly(['name', 'streaming', 'facing', 'lastSeen']);
+      allow delete: if signedIn() && resource.data.ownerUid == me();
+
+      // Push token: never visible to viewers.
+      match /private/{docId} {
+        allow read, write: if isOwner(deviceId);
+      }
+
+      match /viewers/{viewerUid} {
+        allow get: if signedIn() && (me() == viewerUid || isOwner(deviceId));
+        allow list: if isOwner(deviceId);
+        // Pairing: the same atomic write must claim a fresh, unused code for this device.
+        allow create: if signedIn() && me() == viewerUid
+          && request.resource.data.keys().hasOnly(
+               ['viewerUid', 'viewerEmail', 'status', 'pairingCode', 'createdAt'])
+          && request.resource.data.viewerUid == me()
+          && request.resource.data.viewerEmail == request.auth.token.email
+          && request.resource.data.status == 'pending'
+          && claimsCode(request.resource.data.pairingCode);
+        // Only the camera owner can approve.
+        allow update: if isOwner(deviceId)
+          && changed().hasOnly(['status'])
+          && request.resource.data.status == 'approved';
+        allow delete: if signedIn() && (me() == viewerUid || isOwner(deviceId));
+
+        function claimsCode(code) {
+          let path = /databases/$(database)/documents/pairingCodes/$(code);
+          return get(path).data.claimedBy == null
+            && getAfter(path).data.claimedBy == me()
+            && get(path).data.deviceId == deviceId
+            && get(path).data.expiresAt > request.time
+            && get(path).data.ownerUid == get(devicePath(deviceId)).data.ownerUid;
+        }
+      }
+
+      // WebRTC signalling. Video never passes through Firestore and there are no stream URLs.
+      match /sessions/{sessionId} {
+        function session() { return get(/databases/$(database)/documents/devices/$(deviceId)/sessions/$(sessionId)).data; }
+        function isSessionViewer() { return isApproved(deviceId) && session().viewerUid == me(); }
+
+        allow get: if isOwner(deviceId)
+          || (isApproved(deviceId) && (resource == null || resource.data.viewerUid == me()));
+        allow list: if isOwner(deviceId);
+        allow create: if isApproved(deviceId)
+          && request.resource.data.keys().hasOnly(['viewerUid', 'offer', 'status', 'createdAt'])
+          && request.resource.data.viewerUid == me()
+          && request.resource.data.status == 'requested'
+          && request.resource.data.offer is string
+          && request.resource.data.offer.size() < 20000
+          && request.resource.data.createdAt == request.time;
+        allow update: if (isOwner(deviceId)
+            && changed().hasOnly(['answer', 'status'])
+            && request.resource.data.status in ['answered', 'ended'])
+          || (isApproved(deviceId) && resource.data.viewerUid == me()
+            && (changed().hasOnly(['requestedFacing'])
+                || (changed().hasOnly(['status']) && request.resource.data.status == 'ended')));
+        allow delete: if isOwner(deviceId);
+
+        match /offerCandidates/{candidateId} {
+          allow read: if isOwner(deviceId) || isSessionViewer();
+          allow create: if isSessionViewer();
+          allow delete: if isOwner(deviceId);
+        }
+        match /answerCandidates/{candidateId} {
+          allow read: if isOwner(deviceId) || isSessionViewer();
+          allow create, delete: if isOwner(deviceId);
+        }
+      }
+    }
+
+    match /pairingCodes/{code} {
+      // Readable only by someone who already knows the code. Listing is never allowed.
+      allow get: if signedIn();
+      allow create: if signedIn()
+        && code.matches('^[A-HJ-KM-NP-Z2-9]{8}$')
+        && request.resource.data.keys().hasOnly(
+             ['deviceId', 'deviceName', 'ownerUid', 'expiresAt', 'claimedBy'])
+        && request.resource.data.ownerUid == me()
+        && isOwner(request.resource.data.deviceId)
+        && request.resource.data.claimedBy == null
+        && request.resource.data.expiresAt > request.time
+        && request.resource.data.expiresAt < request.time + duration.value(15, 'm');
+      allow update: if signedIn()
+        && resource.data.claimedBy == null
+        && resource.data.expiresAt > request.time
+        && changed().hasOnly(['claimedBy'])
+        && request.resource.data.claimedBy == me();
+      allow delete: if signedIn() && resource.data.ownerUid == me();
+    }
+  }
+}
