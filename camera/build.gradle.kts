@@ -20,6 +20,7 @@ android {
 dependencies {
     implementation(project(":core"))
     implementation(libs.lifecycle.service)
+    implementation(libs.guava)
     implementation(libs.camera.core)
     implementation(libs.camera.camera2)
     implementation(libs.camera.lifecycle)

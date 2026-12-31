@@ -12,6 +12,7 @@ coreKtx = "1.15.0"
 webrtc = "125.6422.07"
 zxing = "3.5.3"
 junit = "4.13.2"
+guava = "33.3.1-android"
 
 [libraries]
 core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
@@ -35,6 +36,8 @@ coroutines-play-services = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-
 webrtc = { module = "io.github.webrtc-sdk:android", version.ref = "webrtc" }
 zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
 junit = { module = "junit:junit", version.ref = "junit" }
+# CameraX needs ListenableFuture; Firebase otherwise swaps it for an empty placeholder artifact.
+guava = { module = "com.google.guava:guava", version.ref = "guava" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
