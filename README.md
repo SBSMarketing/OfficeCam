@@ -35,8 +35,8 @@ Push this folder to a GitHub repository. The *Android* workflow (`.github/workfl
 runs the unit and rules tests, builds the APK and launches it on an emulator. Download the APK from
 the run's **Artifacts**: `officecam-debug-apk`.
 
-> **Status:** this code has not yet been compiled as an Android app or run on a device or
-> emulator. Treat the first build as part of development.
+> **Status:** the debug APK builds, unit and security rules tests pass, and the app launches on an
+> Android emulator without crashing. Sign-in, pairing and live video have not been tested end to end.
 
 ## 2. Configure Firebase
 
